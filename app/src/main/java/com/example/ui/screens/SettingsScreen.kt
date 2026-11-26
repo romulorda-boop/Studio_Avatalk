@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Memory
@@ -29,6 +33,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
@@ -64,8 +69,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -76,6 +84,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
+import com.example.domain.model.AvatarEngineMode
+import com.example.domain.model.GraphicQualityMode
 import com.example.domain.model.OpenRouterModelInfo
 import com.example.domain.model.TavusPipelineMode
 import com.example.domain.model.TavusVideoFitMode
@@ -107,6 +117,7 @@ fun SettingsScreen(
   var backendUrlInput by remember(settings.tavusBackendUrl) { mutableStateOf(settings.tavusBackendUrl) }
   var replicaIdInput by remember(settings.tavusReplicaId) { mutableStateOf(settings.tavusReplicaId) }
   var tavusVoiceInput by remember(settings.tavusVoiceId) { mutableStateOf(settings.tavusVoiceId) }
+  var glbUrlInput by remember(settings.glbModelUrl) { mutableStateOf(settings.glbModelUrl) }
 
   var modelSearch by rememberSaveable { mutableStateOf("") }
   var showPaidChatModels by rememberSaveable { mutableStateOf(false) }
@@ -166,6 +177,144 @@ fun SettingsScreen(
         .padding(horizontal = 16.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      // 0. Seleção de Avatar (2D Anime vs 3D Realista) + Otimização Android
+      SettingsSectionCard(
+        title = "Estilo do Avatar (2D / 3D)",
+        icon = Icons.Filled.Face,
+      ) {
+        Text(
+          text = "Alterne entre o modo 2D anime e 3D realista mantendo seu histórico, personalidade e memória intactos. Apenas o avatar selecionado é carregado.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          AvatarEngineMode.entries.forEach { mode ->
+            val selected = settings.avatarMode == mode
+            val previewRes = if (mode == AvatarEngineMode.AVATAR_2D_ANIME) {
+              R.drawable.img_clara_2d
+            } else {
+              R.drawable.img_clara_3d
+            }
+            Surface(
+              onClick = { viewModel.setAvatarMode(mode) },
+              shape = RoundedCornerShape(14.dp),
+              color = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
+              } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("avatar_mode_${mode.jsName}"),
+            ) {
+              Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Image(
+                  painter = painterResource(id = previewRes),
+                  contentDescription = mode.labelPt,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .border(
+                      width = if (selected) 2.dp else 1.dp,
+                      color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                      shape = CircleShape,
+                    ),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(mode.labelPt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                  Text(
+                    text = if (mode == AvatarEngineMode.AVATAR_2D_ANIME) {
+                      "Personagem 2D articulada (cabelos ruivos ondulados, olhos violetas, sardas) com visemas em tempo real e baixo consumo de RAM."
+                    } else {
+                      "Tavus CVI fotorrealista (réplica ${settings.tavusReplicaId}) ou modelo humano rigado .glb/.gltf sob demanda."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                RadioButton(
+                  selected = selected,
+                  onClick = { viewModel.setAvatarMode(mode) },
+                )
+              }
+            }
+          }
+        }
+
+        OutlinedTextField(
+          value = glbUrlInput,
+          onValueChange = { glbUrlInput = it },
+          label = { Text("URL de modelo 3D GLB/glTF (opcional)") },
+          placeholder = { Text("https://.../clara_rigged.glb") },
+          supportingText = {
+            Text("Usado no modo 3D Realista quando não houver sessão Tavus ativa. Modelos Live2D (.model3.json) externos podem ser plugados no motor 2D.")
+          },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("glb_model_url_input"),
+        )
+        OutlinedButton(
+          onClick = { viewModel.setGlbModelUrl(glbUrlInput) },
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
+        ) {
+          Text("Aplicar Modelo GLB")
+        }
+      }
+
+      SettingsSectionCard(
+        title = "Desempenho e Qualidade (Android 4 GB RAM)",
+        icon = Icons.Filled.Speed,
+      ) {
+        Text(
+          text = "Otimizado para Moto G17 (Android 15). Padrão Econômico reduz consumo de memória e bateria.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          GraphicQualityMode.entries.forEach { quality ->
+            FilterChip(
+              selected = settings.graphicQuality == quality,
+              onClick = { viewModel.setGraphicQuality(quality) },
+              label = { Text(quality.labelPt, maxLines = 1) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quality_${quality.jsName}"),
+            )
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Redução automática de qualidade", style = MaterialTheme.typography.bodyMedium)
+            Text(
+              text = "Reduz FPS e resolução automaticamente se o dispositivo aquecer ou perder quadros.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = settings.autoReduceQuality,
+            onCheckedChange = viewModel::setAutoReduceQuality,
+            modifier = Modifier.testTag("auto_reduce_quality_switch"),
+          )
+        }
+      }
+
       // 1. Tavus Avatar & Secure Backend Proxy
       SettingsSectionCard(
         title = "Tavus CVI — Avatar Fotorrealista",
@@ -669,6 +818,24 @@ fun SettingsScreen(
           onValueChange = viewModel::setVolume,
           valueRange = 0f..1f,
           modifier = Modifier.testTag("settings_volume_slider"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text("Velocidade da fala", style = MaterialTheme.typography.bodyMedium)
+          Text(
+            text = String.format("%.1fx", settings.speechRate),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Slider(
+          value = settings.speechRate,
+          onValueChange = viewModel::setSpeechRate,
+          valueRange = 0.6f..1.6f,
+          modifier = Modifier.testTag("settings_speech_rate_slider"),
         )
       }
 

@@ -1,15 +1,147 @@
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 const PORT = process.env.PORT || 8787;
 const TAVUS_API_KEY = process.env.TAVUS_API_KEY || '';
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
 const DEFAULT_REPLICA_ID = process.env.DEFAULT_REPLICA_ID || 'r4b03c679d42';
 const TAVUS_BASE = 'https://tavusapi.com/v2';
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 
-function requireKeys(res) {
+// Servir o Web App / PWA estático (nenhum segredo no frontend)
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    tavusConfigured: Boolean(TAVUS_API_KEY),
+    openRouterConfigured: Boolean(OPENROUTER_API_KEY),
+    defaultReplicaId: DEFAULT_REPLICA_ID
+  });
+});
+
+// --- OpenRouter Secure Proxy Endpoints ---
+
+app.get('/api/openrouter/models', async (_req, res) => {
+  try {
+    const headers = {};
+    if (OPENROUTER_API_KEY) {
+      headers.Authorization = `Bearer ${OPENROUTER_API_KEY}`;
+    }
+    const resp = await fetch(`${OPENROUTER_BASE}/models`, { headers });
+    const data = await resp.json();
+    if (!resp.ok) {
+      return res.status(resp.status).json({ error: data.error?.message || 'Erro ao buscar modelos OpenRouter.' });
+    }
+    const models = (data.data || []).map((m) => {
+      const promptPrice = Number(m.pricing?.prompt || 0) * 1_000_000;
+      const completionPrice = Number(m.pricing?.completion || 0) * 1_000_000;
+      const inputMods = m.architecture?.input_modalities || [];
+      const outputMods = m.architecture?.output_modalities || [];
+      const isFree =
+        (promptPrice === 0 && completionPrice === 0) ||
+        String(m.id || '').endsWith(':free');
+      return {
+        id: m.id,
+        name: m.name || m.id,
+        contextLength: m.context_length || 0,
+        isFree,
+        promptPricePerMillion: promptPrice,
+        completionPricePerMillion: completionPrice,
+        supportsTextOutput: outputMods.length === 0 || outputMods.includes('text'),
+        supportsAudioInput: inputMods.includes('audio'),
+        supportsAudioOutput: outputMods.includes('audio')
+      };
+    });
+    models.sort((a, b) => Number(b.isFree) - Number(a.isFree) || a.name.localeCompare(b.name));
+    res.json({ models });
+  } catch (err) {
+    res.status(502).json({ error: err.message || 'Falha de rede ao consultar OpenRouter.' });
+  }
+});
+
+app.post('/api/openrouter/test', async (_req, res) => {
+  if (!OPENROUTER_API_KEY) {
+    return res.status(400).json({
+      success: false,
+      message: 'OPENROUTER_API_KEY não configurada no servidor backend (.env).'
+    });
+  }
+  try {
+    const resp = await fetch(`${OPENROUTER_BASE}/auth/key`, {
+      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}` }
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return res.status(resp.status).json({
+        success: false,
+        message: json.error?.message || `OpenRouter recusou a chave (${resp.status}).`
+      });
+    }
+    res.json({
+      success: true,
+      message: 'Conexão com OpenRouter validada com segurança no backend.',
+      keyLabel: json.data?.label || 'Servidor'
+    });
+  } catch (err) {
+    res.status(502).json({ success: false, message: err.message || 'Erro ao testar OpenRouter.' });
+  }
+});
+
+app.post('/api/openrouter/chat', async (req, res) => {
+  if (!OPENROUTER_API_KEY) {
+    return res.status(500).json({ error: 'OPENROUTER_API_KEY não configurada no backend.' });
+  }
+  const { model, messages } = req.body || {};
+  if (!model || !Array.isArray(messages)) {
+    return res.status(400).json({ error: 'Parâmetros model e messages são obrigatórios.' });
+  }
+
+  try {
+    const upstream = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+        'HTTP-Referer': 'https://aura-assistant.local',
+        'X-Title': 'Aura Virtual Assistant PWA'
+      },
+      body: JSON.stringify({ model, messages, stream: true })
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      const errText = await upstream.text();
+      return res.status(upstream.status).send(errText || 'Erro OpenRouter.');
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+
+    const reader = upstream.body.getReader();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      res.write(Buffer.from(value));
+    }
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) {
+      res.status(502).json({ error: err.message || 'Erro no streaming OpenRouter.' });
+    } else {
+      res.end();
+    }
+  }
+});
+
+// --- Tavus CVI Secure Proxy Endpoints ---
+
+function requireTavusKey(res) {
   if (!TAVUS_API_KEY) {
     res.status(500).json({ error: 'TAVUS_API_KEY não configurada no backend.' });
     return false;
@@ -29,9 +161,8 @@ async function fetchTavusReplica(replicaId) {
   return { ok: resp.ok, status: resp.status, json, raw: text };
 }
 
-// 1. Validação obrigatória do replica_id / face_id sem substituição silenciosa
 app.get('/api/tavus/replicas/:id/validate', async (req, res) => {
-  if (!requireKeys(res)) return;
+  if (!requireTavusKey(res)) return;
   const replicaId = (req.params.id || DEFAULT_REPLICA_ID).trim();
   try {
     const result = await fetchTavusReplica(replicaId);
@@ -46,9 +177,8 @@ app.get('/api/tavus/replicas/:id/validate', async (req, res) => {
   }
 });
 
-// 2. Iniciar sessão Tavus CVI com OpenRouter como cérebro principal (sem expor chaves ao cliente)
 app.post('/api/tavus/conversations/start', async (req, res) => {
-  if (!requireKeys(res)) return;
+  if (!requireTavusKey(res)) return;
   if (!OPENROUTER_API_KEY) {
     return res.status(500).json({ error: 'OPENROUTER_API_KEY não configurada no backend.' });
   }
@@ -104,7 +234,6 @@ app.post('/api/tavus/conversations/start', async (req, res) => {
     });
 
     if (!personaResp.ok && effectiveMode === 'full') {
-      // Fallback para modo Echo + OpenRouter externo (nunca LLM padrão da Tavus)
       effectiveMode = 'echo';
       personaResp = await fetch(`${TAVUS_BASE}/personas`, {
         method: 'POST',
@@ -155,9 +284,8 @@ app.post('/api/tavus/conversations/start', async (req, res) => {
   }
 });
 
-// 3. Encerrar sessão Tavus CVI com segurança
 app.post('/api/tavus/conversations/end', async (req, res) => {
-  if (!requireKeys(res)) return;
+  if (!requireTavusKey(res)) return;
   const { conversation_id } = req.body || {};
   if (!conversation_id) {
     return res.status(400).json({ error: 'conversation_id obrigatório.' });
@@ -179,5 +307,5 @@ app.post('/api/tavus/conversations/end', async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Aura Tavus backend proxy running on port ${PORT}`);
+  console.log(`Aura PWA & Secure Proxy running on http://localhost:${PORT}`);
 });

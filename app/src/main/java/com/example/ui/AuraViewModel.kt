@@ -16,14 +16,18 @@ import com.example.data.tavus.TavusClient
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
 import com.example.domain.model.AssistantState
+import com.example.domain.model.AvatarEmotion
+import com.example.domain.model.AvatarEngineMode
 import com.example.domain.model.ConnectionTestResult
 import com.example.domain.model.ContinuousStatus
+import com.example.domain.model.GraphicQualityMode
 import com.example.domain.model.OpenRouterModelInfo
 import com.example.domain.model.TavusConversationSession
 import com.example.domain.model.TavusPipelineMode
 import com.example.domain.model.TavusReplicaInfo
 import com.example.domain.model.TavusSessionStatus
 import com.example.domain.model.TavusVideoFitMode
+import com.example.domain.model.VisemeWeights
 import com.example.voice.TtsAudioPlayer
 import com.example.voice.VoiceInputManager
 import com.example.voice.VoiceOption
@@ -45,6 +49,11 @@ import kotlinx.coroutines.launch
 
 sealed interface AvatarJsCommand {
   data class SetState(val state: AssistantState) : AvatarJsCommand
+  data class SetAvatarMode(val mode: AvatarEngineMode) : AvatarJsCommand
+  data class SetQuality(val quality: GraphicQualityMode) : AvatarJsCommand
+  data class SetEmotion(val emotion: AvatarEmotion) : AvatarJsCommand
+  data class SetVisemes(val weights: VisemeWeights) : AvatarJsCommand
+  data class LoadGlbModel(val url: String) : AvatarJsCommand
   data class JoinTavusRoom(
     val conversationUrl: String,
     val conversationId: String,
@@ -134,20 +143,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   private val _webrtcMicMuted = MutableStateFlow(false)
   val webrtcMicMuted: StateFlow<Boolean> = _webrtcMicMuted.asStateFlow()
 
+  private val _glbLoaded = MutableStateFlow(false)
+  val glbLoaded: StateFlow<Boolean> = _glbLoaded.asStateFlow()
+
+  private val _glbStatusMessage = MutableStateFlow("")
+  val glbStatusMessage: StateFlow<String> = _glbStatusMessage.asStateFlow()
+
   private val _avatarFps = MutableStateFlow(0)
   val avatarFps: StateFlow<Int> = _avatarFps.asStateFlow()
 
   private val _avatarReady = MutableStateFlow(false)
   val avatarReady: StateFlow<Boolean> = _avatarReady.asStateFlow()
 
-  private val _avatarCommands = MutableSharedFlow<AvatarJsCommand>(extraBufferCapacity = 64)
+  private val _avatarCommands = MutableSharedFlow<AvatarJsCommand>(extraBufferCapacity = 128)
   val avatarCommands = _avatarCommands.asSharedFlow()
 
   private val ttsPlayer = TtsAudioPlayer(
     context = application,
     openRouterClient = openRouter,
     scope = viewModelScope,
-    onVisemeFrame = {},
+    onVisemeFrame = { weights ->
+      if (_activeTavusSession.value == null) {
+        _avatarCommands.tryEmit(AvatarJsCommand.SetVisemes(weights))
+      }
+    },
     onSpeakingStateChanged = { speaking ->
       voiceInput.setEchoMuted(speaking)
       if (speaking && _activeTavusSession.value == null) {
@@ -209,8 +228,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val cur = settings.value
     _avatarCommands.tryEmit(AvatarJsCommand.SetVolume(cur.volume))
     _avatarCommands.tryEmit(AvatarJsCommand.SetVideoFit(cur.videoFitMode))
+    _avatarCommands.tryEmit(AvatarJsCommand.SetQuality(cur.graphicQuality))
+    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(cur.avatarMode))
     _avatarCommands.tryEmit(AvatarJsCommand.SetMicMuted(_webrtcMicMuted.value))
     _avatarCommands.tryEmit(AvatarJsCommand.SetState(_assistantState.value))
+    if (cur.avatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC && cur.glbModelUrl.isNotBlank()) {
+      _avatarCommands.tryEmit(AvatarJsCommand.LoadGlbModel(cur.glbModelUrl))
+    }
     _activeTavusSession.value?.let { session ->
       _avatarCommands.tryEmit(
         AvatarJsCommand.JoinTavusRoom(
@@ -308,12 +332,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     _avatarFps.value = fps
   }
 
+  fun onAutoQualityReduced(quality: GraphicQualityMode) {
+    if (!settings.value.autoReduceQuality) return
+    viewModelScope.launch {
+      settingsRepo.setGraphicQuality(quality)
+    }
+  }
+
+  fun onGlbStatusChanged(loaded: Boolean, statusText: String) {
+    _glbLoaded.value = loaded
+    _glbStatusMessage.value = statusText
+  }
+
   fun onAvatarError(message: String) {
     reportError(message)
   }
 
   fun onAvatarStateAcknowledged(state: AssistantState) {
-    // Confirmed by WebRTC stage
+    // Confirmed by Avatar Stage
   }
 
   fun clearError() {
@@ -566,6 +602,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
       val streamedText = StringBuilder()
       val sentenceBuffer = StringBuilder()
       var lastDbUpdateMs = 0L
+      val ttsJobs = mutableListOf<Job>()
+      val ttsModelInfo = _catalogModels.value.firstOrNull { it.id == currentSettings.ttsModelId }
 
       openRouter.streamChatCompletion(
         apiKey = currentSettings.openRouterApiKey,
@@ -583,28 +621,71 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
               repository.updateMessage(assistantMsgId, streamedText.toString(), "neutral")
             }
 
-            if (useTavusEcho) {
-              flushCompleteSentences(sentenceBuffer) { sentence ->
+            flushCompleteSentences(sentenceBuffer) { sentence ->
+              if (useTavusEcho) {
                 _avatarCommands.tryEmit(AvatarJsCommand.SendTavusEcho(sentence))
+              } else {
+                _avatarCommands.tryEmit(AvatarJsCommand.SetEmotion(inferEmotion(sentence)))
+                val job = launch {
+                  ttsPlayer.speakSentence(
+                    text = sentence,
+                    apiKey = currentSettings.openRouterApiKey,
+                    ttsModelInfo = ttsModelInfo,
+                    ttsModelId = currentSettings.ttsModelId,
+                    voiceName = currentSettings.ttsVoiceName,
+                    speechRate = currentSettings.speechRate,
+                    volume = currentSettings.volume,
+                  )
+                }
+                ttsJobs.add(job)
               }
             }
           }
 
           is ChatStreamEvent.Completed -> {
             val finalRaw = event.fullText.ifBlank { streamedText.toString() }
-            repository.updateMessage(assistantMsgId, finalRaw, "neutral")
+            val emotion = inferEmotion(finalRaw)
+            repository.updateMessage(assistantMsgId, finalRaw, emotion.jsName)
+            _avatarCommands.tryEmit(AvatarJsCommand.SetEmotion(emotion))
+
+            val remaining = sentenceBuffer.toString().trim()
             if (useTavusEcho) {
-              val remaining = sentenceBuffer.toString().trim()
               if (remaining.isNotEmpty()) {
                 _avatarCommands.tryEmit(AvatarJsCommand.SendTavusEcho(remaining))
               }
             } else {
-              setAssistantState(AssistantState.IDLE)
+              if (remaining.isNotEmpty()) {
+                val job = launch {
+                  ttsPlayer.speakSentence(
+                    text = remaining,
+                    apiKey = currentSettings.openRouterApiKey,
+                    ttsModelInfo = ttsModelInfo,
+                    ttsModelId = currentSettings.ttsModelId,
+                    voiceName = currentSettings.ttsVoiceName,
+                    speechRate = currentSettings.speechRate,
+                    volume = currentSettings.volume,
+                  )
+                }
+                ttsJobs.add(job)
+              }
+              ttsJobs.forEach { it.join() }
+              ttsPlayer.finishSequence()
+              _avatarCommands.tryEmit(AvatarJsCommand.SetVisemes(VisemeWeights(sil = 1f)))
+              if (_continuousStatus.value == ContinuousStatus.ACTIVE) {
+                setAssistantState(AssistantState.IDLE)
+                delay(180L)
+                if (_continuousStatus.value == ContinuousStatus.ACTIVE) {
+                  startListeningOnce()
+                }
+              } else {
+                setAssistantState(AssistantState.IDLE)
+              }
             }
           }
 
           is ChatStreamEvent.Error -> {
             repository.updateMessage(assistantMsgId, "Erro: ${event.message}", "sad")
+            _avatarCommands.tryEmit(AvatarJsCommand.SetEmotion(AvatarEmotion.SAD))
             reportError(event.message)
           }
         }
@@ -909,6 +990,43 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun setAvatarMode(mode: AvatarEngineMode) {
+    if (mode == AvatarEngineMode.AVATAR_2D_ANIME && _activeTavusSession.value != null) {
+      endTavusSession()
+    }
+    _glbLoaded.value = false
+    _glbStatusMessage.value = ""
+    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(mode))
+    val glbUrl = settings.value.glbModelUrl
+    if (mode == AvatarEngineMode.AVATAR_3D_REALISTIC && glbUrl.isNotBlank()) {
+      _avatarCommands.tryEmit(AvatarJsCommand.LoadGlbModel(glbUrl))
+    }
+    viewModelScope.launch {
+      settingsRepo.setAvatarMode(mode)
+    }
+  }
+
+  fun setGlbModelUrl(url: String) {
+    val clean = url.trim()
+    viewModelScope.launch {
+      settingsRepo.setGlbModelUrl(clean)
+    }
+    if (settings.value.avatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC) {
+      _avatarCommands.tryEmit(AvatarJsCommand.LoadGlbModel(clean))
+    }
+  }
+
+  fun setGraphicQuality(quality: GraphicQualityMode) {
+    _avatarCommands.tryEmit(AvatarJsCommand.SetQuality(quality))
+    viewModelScope.launch {
+      settingsRepo.setGraphicQuality(quality)
+    }
+  }
+
+  fun setAutoReduceQuality(enabled: Boolean) = viewModelScope.launch {
+    settingsRepo.setAutoReduceQuality(enabled)
+  }
+
   fun setChatModel(modelId: String) = viewModelScope.launch {
     settingsRepo.setChatModel(modelId)
   }
@@ -988,6 +1106,21 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     )
     if (triggers.any { lower.contains(it) } && userText.length in 8..180) {
       repository.addMemoryFact(userText.trim(), category = "contexto")
+    }
+  }
+
+  private fun inferEmotion(text: String): AvatarEmotion {
+    val lower = text.lowercase()
+    return when {
+      listOf("desculpe", "sinto muito", "triste", "pena", "erro", "lamento").any { lower.contains(it) } ->
+        AvatarEmotion.SAD
+      listOf("uau", "incrível", "surpresa", "nossa", "caramba", "?!").any { lower.contains(it) } ->
+        AvatarEmotion.SURPRISED
+      listOf("feliz", "ótimo", "maravilha", "alegria", "adorei", "parabéns", "claro!", "com certeza").any { lower.contains(it) } ->
+        AvatarEmotion.HAPPY
+      listOf("analisando", "pensando", "interessante", "vejamos", "talvez", "considerando").any { lower.contains(it) } ->
+        AvatarEmotion.THOUGHTFUL
+      else -> AvatarEmotion.NEUTRAL
     }
   }
 

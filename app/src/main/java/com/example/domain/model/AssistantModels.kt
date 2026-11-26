@@ -8,6 +8,30 @@ enum class AssistantState(val labelPt: String, val jsName: String) {
   ERROR("Erro", "error"),
 }
 
+enum class AvatarEngineMode(val labelPt: String, val jsName: String) {
+  AVATAR_3D_REALISTIC("Avatar 3D Realista", "3d"),
+  AVATAR_2D_ANIME("Avatar 2D Anime", "2d"),
+}
+
+enum class GraphicQualityMode(
+  val labelPt: String,
+  val jsName: String,
+  val targetFps: Int,
+  val dprScale: Float,
+) {
+  ECONOMIC("Econômico", "economic", targetFps = 24, dprScale = 1.0f),
+  BALANCED("Equilibrado", "balanced", targetFps = 30, dprScale = 1.25f),
+  QUALITY("Qualidade", "quality", targetFps = 60, dprScale = 1.5f),
+}
+
+enum class AvatarEmotion(val jsName: String) {
+  NEUTRAL("neutral"),
+  HAPPY("happy"),
+  THOUGHTFUL("thoughtful"),
+  SURPRISED("surprised"),
+  SAD("sad"),
+}
+
 enum class TavusPipelineMode(val labelPt: String, val apiValue: String) {
   CUSTOM_LLM_FULL("OpenRouter via Camada LLM Tavus", "full"),
   EXTERNAL_OPENROUTER_ECHO("OpenRouter Externo + Tavus Echo", "echo"),
@@ -68,6 +92,10 @@ data class AppSettings(
   val tavusPipelineMode: TavusPipelineMode = TavusPipelineMode.CUSTOM_LLM_FULL,
   val tavusVoiceId: String = "",
   val videoFitMode: TavusVideoFitMode = TavusVideoFitMode.CONTAIN,
+  val avatarMode: AvatarEngineMode = AvatarEngineMode.AVATAR_2D_ANIME,
+  val glbModelUrl: String = "",
+  val graphicQuality: GraphicQualityMode = GraphicQualityMode.ECONOMIC,
+  val autoReduceQuality: Boolean = true,
   val chatModelId: String = "",
   val sttModelId: String = "native-pt-br",
   val ttsModelId: String = "native-tts-pt-br",
@@ -113,4 +141,3 @@ data class VisemeWeights(
   val FF: Float = 0f,
   val PP: Float = 0f,
 )
-

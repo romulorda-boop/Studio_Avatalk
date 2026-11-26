@@ -13,6 +13,8 @@ import com.example.BuildConfig
 import com.example.core.security.KeystoreCrypto
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
+import com.example.domain.model.AvatarEngineMode
+import com.example.domain.model.GraphicQualityMode
 import com.example.domain.model.TavusPipelineMode
 import com.example.domain.model.TavusVideoFitMode
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +30,10 @@ class SettingsRepository(private val context: Context) {
     val TAVUS_PIPELINE_MODE = stringPreferencesKey("tavus_pipeline_mode")
     val TAVUS_VOICE_ID = stringPreferencesKey("tavus_voice_id")
     val VIDEO_FIT_MODE = stringPreferencesKey("video_fit_mode")
+    val AVATAR_MODE = stringPreferencesKey("avatar_mode")
+    val GLB_MODEL_URL = stringPreferencesKey("glb_model_url")
+    val GRAPHIC_QUALITY = stringPreferencesKey("graphic_quality")
+    val AUTO_REDUCE_QUALITY = booleanPreferencesKey("auto_reduce_quality")
     val CHAT_MODEL_ID = stringPreferencesKey("chat_model_id")
     val STT_MODEL_ID = stringPreferencesKey("stt_model_id")
     val TTS_MODEL_ID = stringPreferencesKey("tts_model_id")
@@ -64,6 +70,14 @@ class SettingsRepository(private val context: Context) {
       TavusVideoFitMode.valueOf(prefs[Keys.VIDEO_FIT_MODE] ?: TavusVideoFitMode.CONTAIN.name)
     }.getOrDefault(TavusVideoFitMode.CONTAIN)
 
+    val avatarMode = runCatching {
+      AvatarEngineMode.valueOf(prefs[Keys.AVATAR_MODE] ?: AvatarEngineMode.AVATAR_2D_ANIME.name)
+    }.getOrDefault(AvatarEngineMode.AVATAR_2D_ANIME)
+
+    val graphicQuality = runCatching {
+      GraphicQualityMode.valueOf(prefs[Keys.GRAPHIC_QUALITY] ?: GraphicQualityMode.ECONOMIC.name)
+    }.getOrDefault(GraphicQualityMode.ECONOMIC)
+
     val defaultPersonality = AssistantPersonality()
     AppSettings(
       openRouterApiKey = effectiveOpenRouterKey,
@@ -74,6 +88,10 @@ class SettingsRepository(private val context: Context) {
       tavusPipelineMode = pipelineMode,
       tavusVoiceId = prefs[Keys.TAVUS_VOICE_ID].orEmpty(),
       videoFitMode = fitMode,
+      avatarMode = avatarMode,
+      glbModelUrl = prefs[Keys.GLB_MODEL_URL].orEmpty(),
+      graphicQuality = graphicQuality,
+      autoReduceQuality = prefs[Keys.AUTO_REDUCE_QUALITY] ?: true,
       chatModelId = prefs[Keys.CHAT_MODEL_ID].orEmpty(),
       sttModelId = prefs[Keys.STT_MODEL_ID] ?: "native-pt-br",
       ttsModelId = prefs[Keys.TTS_MODEL_ID] ?: "native-tts-pt-br",
@@ -129,6 +147,22 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setVideoFitMode(mode: TavusVideoFitMode) {
     context.settingsDataStore.edit { it[Keys.VIDEO_FIT_MODE] = mode.name }
+  }
+
+  suspend fun setAvatarMode(mode: AvatarEngineMode) {
+    context.settingsDataStore.edit { it[Keys.AVATAR_MODE] = mode.name }
+  }
+
+  suspend fun setGlbModelUrl(url: String) {
+    context.settingsDataStore.edit { it[Keys.GLB_MODEL_URL] = url.trim() }
+  }
+
+  suspend fun setGraphicQuality(quality: GraphicQualityMode) {
+    context.settingsDataStore.edit { it[Keys.GRAPHIC_QUALITY] = quality.name }
+  }
+
+  suspend fun setAutoReduceQuality(enabled: Boolean) {
+    context.settingsDataStore.edit { it[Keys.AUTO_REDUCE_QUALITY] = enabled }
   }
 
   suspend fun setChatModel(modelId: String) {

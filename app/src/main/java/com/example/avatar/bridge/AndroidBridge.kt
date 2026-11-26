@@ -3,8 +3,13 @@ package com.example.avatar.bridge
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import com.example.domain.model.AssistantState
+import com.example.domain.model.AvatarEmotion
+import com.example.domain.model.AvatarEngineMode
+import com.example.domain.model.GraphicQualityMode
 import com.example.domain.model.TavusVideoFitMode
+import com.example.domain.model.VisemeWeights
 import com.example.ui.AvatarJsCommand
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 interface AndroidBridgeListener {
@@ -15,6 +20,8 @@ interface AndroidBridgeListener {
   fun onReplicaTrackReady(width: Int, height: Int)
   fun onTavusSpeakingChanged(role: String, isSpeaking: Boolean)
   fun onTavusUtterance(role: String, text: String, isFinal: Boolean)
+  fun onAutoQualityReduced(quality: GraphicQualityMode)
+  fun onGlbStatusChanged(loaded: Boolean, statusText: String)
   fun onFpsUpdate(fps: Int)
   fun onBridgeError(message: String)
 }
@@ -22,7 +29,7 @@ interface AndroidBridgeListener {
 /**
  * Ponte bidirecional `AndroidBridge` registrada via `@JavascriptInterface` no WebView
  * (`webView.addJavascriptInterface(bridge, "AndroidBridge")`) para comunicação entre
- * o Android Kotlin e o palco WebRTC/Daily da Tavus.
+ * o Android Kotlin e o palco único sob demanda (Avatar 2D Anime ou Avatar 3D Realista / Tavus CVI).
  *
  * Por segurança, nenhuma chave de API (Tavus ou OpenRouter) trafega por esta ponte.
  */
@@ -34,6 +41,10 @@ class AndroidBridge(
   private val isEngineReady = AtomicBoolean(false)
 
   @Volatile private var latestState: AssistantState = AssistantState.IDLE
+  @Volatile private var latestAvatarMode: AvatarEngineMode = AvatarEngineMode.AVATAR_2D_ANIME
+  @Volatile private var latestQuality: GraphicQualityMode = GraphicQualityMode.ECONOMIC
+  @Volatile private var latestEmotion: AvatarEmotion = AvatarEmotion.NEUTRAL
+  @Volatile private var latestGlbUrl: String = ""
   @Volatile private var latestVolume: Float = 0.9f
   @Volatile private var latestMicMuted: Boolean = false
   @Volatile private var latestFitMode: TavusVideoFitMode = TavusVideoFitMode.CONTAIN
@@ -69,15 +80,24 @@ class AndroidBridge(
     isEngineReady.set(false)
   }
 
+  fun resetForReload() {
+    isEngineReady.set(false)
+  }
+
   fun isReady(): Boolean = isEngineReady.get()
 
   fun getAcknowledgedState(): AssistantState? = acknowledgedState
 
-  // --- Android Kotlin -> Tavus WebRTC Stage (JS) ---
+  // --- Android Kotlin -> Stage (JS) ---
 
   fun dispatch(command: AvatarJsCommand) {
     when (command) {
       is AvatarJsCommand.SetState -> sendState(command.state)
+      is AvatarJsCommand.SetAvatarMode -> setAvatarMode(command.mode)
+      is AvatarJsCommand.SetQuality -> setQuality(command.quality)
+      is AvatarJsCommand.SetEmotion -> setEmotion(command.emotion)
+      is AvatarJsCommand.SetVisemes -> setVisemes(command.weights)
+      is AvatarJsCommand.LoadGlbModel -> loadGlbModel(command.url)
       is AvatarJsCommand.JoinTavusRoom -> joinTavusRoom(
         conversationUrl = command.conversationUrl,
         conversationId = command.conversationId,
@@ -91,6 +111,44 @@ class AndroidBridge(
       is AvatarJsCommand.SetVolume -> setVolume(command.volume)
       is AvatarJsCommand.SetVideoFit -> setVideoFit(command.mode)
     }
+  }
+
+  fun setAvatarMode(mode: AvatarEngineMode) {
+    latestAvatarMode = mode
+    if (!isEngineReady.get()) return
+    val quoted = quoteJsString(mode.jsName)
+    dispatcher("window.TavusStage && window.TavusStage.setAvatarMode($quoted);")
+  }
+
+  fun setQuality(quality: GraphicQualityMode) {
+    latestQuality = quality
+    if (!isEngineReady.get()) return
+    val quoted = quoteJsString(quality.jsName)
+    dispatcher("window.TavusStage && window.TavusStage.setQuality($quoted);")
+  }
+
+  fun setEmotion(emotion: AvatarEmotion) {
+    latestEmotion = emotion
+    if (!isEngineReady.get()) return
+    val quoted = quoteJsString(emotion.jsName)
+    dispatcher("window.TavusStage && window.TavusStage.setEmotion($quoted);")
+  }
+
+  fun setVisemes(weights: VisemeWeights) {
+    if (!isEngineReady.get()) return
+    val json = String.format(
+      Locale.US,
+      """{"sil":%.3f,"aa":%.3f,"E":%.3f,"I":%.3f,"O":%.3f,"U":%.3f,"FF":%.3f,"PP":%.3f}""",
+      weights.sil, weights.aa, weights.E, weights.I, weights.O, weights.U, weights.FF, weights.PP,
+    )
+    dispatcher("window.TavusStage && window.TavusStage.setVisemeWeights($json);")
+  }
+
+  fun loadGlbModel(url: String) {
+    latestGlbUrl = url.trim()
+    if (!isEngineReady.get()) return
+    val quoted = quoteJsString(latestGlbUrl)
+    dispatcher("window.TavusStage && window.TavusStage.loadGlbModel($quoted);")
   }
 
   fun sendState(state: AssistantState) {
@@ -160,11 +218,11 @@ class AndroidBridge(
     dispatcher("window.TavusStage && window.TavusStage.setVideoFit($quoted);")
   }
 
-  // --- Tavus WebRTC Stage (JS) -> Android Kotlin (@JavascriptInterface) ---
+  // --- Stage (JS) -> Android Kotlin (@JavascriptInterface) ---
 
   @JavascriptInterface
   fun getInitialStateJson(): String {
-    return """{"state":${quoteJsString(latestState.jsName)},"volume":$latestVolume,"micMuted":$latestMicMuted,"videoFit":${quoteJsString(latestFitMode.jsName)}}"""
+    return """{"state":${quoteJsString(latestState.jsName)},"avatarMode":${quoteJsString(latestAvatarMode.jsName)},"quality":${quoteJsString(latestQuality.jsName)},"emotion":${quoteJsString(latestEmotion.jsName)},"glbUrl":${quoteJsString(latestGlbUrl)},"volume":$latestVolume,"micMuted":$latestMicMuted,"videoFit":${quoteJsString(latestFitMode.jsName)}}"""
   }
 
   @JavascriptInterface
@@ -173,6 +231,12 @@ class AndroidBridge(
     setVolume(latestVolume)
     setMicMuted(latestMicMuted)
     setVideoFit(latestFitMode)
+    setQuality(latestQuality)
+    setEmotion(latestEmotion)
+    setAvatarMode(latestAvatarMode)
+    if (latestAvatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC && latestGlbUrl.isNotBlank()) {
+      loadGlbModel(latestGlbUrl)
+    }
     sendState(latestState)
     pendingRoomJoin?.let { joinTavusRoom(it.conversationUrl, it.conversationId, it.pipelineMode) }
     dispatchToUi { listener.onAvatarReady() }
@@ -186,7 +250,7 @@ class AndroidBridge(
       listener.onStateAcknowledged(parsed)
       if (parsed == AssistantState.ERROR) {
         listener.onBridgeError(
-          "Não foi possível carregar o reprodutor WebRTC da Tavus. Verifique sua conexão e toque em Tentar novamente."
+          "O motor visual do avatar encontrou uma falha. Toque em Tentar novamente ou use o modo Econômico 2D."
         )
       }
     }
@@ -197,6 +261,18 @@ class AndroidBridge(
     val parsed = parseAssistantState(stateName)
     acknowledgedState = parsed
     dispatchToUi { listener.onStateAcknowledged(parsed) }
+  }
+
+  @JavascriptInterface
+  fun onAutoQualityReduced(qualityName: String) {
+    val parsed = parseQuality(qualityName)
+    latestQuality = parsed
+    dispatchToUi { listener.onAutoQualityReduced(parsed) }
+  }
+
+  @JavascriptInterface
+  fun onGlbStatusChanged(loaded: Boolean, statusText: String) {
+    dispatchToUi { listener.onGlbStatusChanged(loaded, statusText) }
   }
 
   @JavascriptInterface
@@ -254,6 +330,14 @@ class AndroidBridge(
         "listening", "escutando" -> AssistantState.LISTENING
         "error", "erro" -> AssistantState.ERROR
         else -> AssistantState.IDLE
+      }
+    }
+
+    fun parseQuality(raw: String): GraphicQualityMode {
+      return when (raw.trim().lowercase()) {
+        "quality", "qualidade" -> GraphicQualityMode.QUALITY
+        "balanced", "equilibrado" -> GraphicQualityMode.BALANCED
+        else -> GraphicQualityMode.ECONOMIC
       }
     }
 
