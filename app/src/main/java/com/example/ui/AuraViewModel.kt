@@ -13,7 +13,6 @@ import com.example.data.openrouter.ChatMessagePayload
 import com.example.data.openrouter.ChatStreamEvent
 import com.example.data.openrouter.OpenRouterClient
 import com.example.data.settings.SettingsRepository
-import com.example.data.tavus.TavusClient
 import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
@@ -33,7 +32,6 @@ import com.example.domain.model.VisemeWeights
 import com.example.voice.TtsAudioPlayer
 import com.example.voice.VoiceInputManager
 import com.example.voice.VoiceOption
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -81,7 +79,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   private val settingsRepo = SettingsRepository(application)
   private val openRouter = OpenRouterClient()
   private val geminiClient = GeminiAiClient()
-  private val tavusClient = TavusClient()
 
   val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
     .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -385,9 +382,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     viewModelScope.launch {
       _tavusSessionStatus.value = TavusSessionStatus.ENDING
-      val s = settings.value
-      val tavusKey = settingsRepo.getTavusApiKeyFromBuildConfig()
-      tavusClient.endConversation(tavusKey, session.conversationId, s.tavusBackendUrl)
       _activeTavusSession.value = null
       _tavusSessionStatus.value = TavusSessionStatus.IDLE
       setAssistantState(AssistantState.IDLE)
@@ -1079,14 +1073,5 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     super.onCleared()
     voiceInput.stopListening()
     ttsPlayer.release()
-    val session = _activeTavusSession.value
-    if (session != null) {
-      val s = settings.value
-      val tavusKey = settingsRepo.getTavusApiKeyFromBuildConfig()
-      // Best-effort cleanup of active Tavus CVI minutes
-      kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-        tavusClient.endConversation(tavusKey, session.conversationId, s.tavusBackendUrl)
-      }
-    }
   }
 }

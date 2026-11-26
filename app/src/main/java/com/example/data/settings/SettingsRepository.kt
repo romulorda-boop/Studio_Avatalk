@@ -53,11 +53,6 @@ class SettingsRepository(private val context: Context) {
     val ACTIVE_CONVERSATION_ID = longPreferencesKey("active_conversation_id")
   }
 
-  fun getTavusApiKeyFromBuildConfig(): String =
-    BuildConfig.TAVUS_API_KEY
-      .takeIf { it.isNotBlank() && it != "MY_TAVUS_API_KEY" }
-      .orEmpty()
-
   val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
     val encryptedKey = prefs[Keys.ENCRYPTED_API_KEY].orEmpty()
     val storedKey = if (encryptedKey.isNotBlank()) KeystoreCrypto.decrypt(encryptedKey) else ""
@@ -91,7 +86,6 @@ class SettingsRepository(private val context: Context) {
       aiProvider = aiProvider,
       geminiModelId = geminiModelId,
       openRouterApiKey = effectiveOpenRouterKey,
-      tavusApiKeyConfigured = false,
       tavusBackendUrl = prefs[Keys.TAVUS_BACKEND_URL].orEmpty(),
       tavusReplicaId = prefs[Keys.TAVUS_REPLICA_ID]?.takeIf { it.isNotBlank() }
         ?: AppSettings.DEFAULT_TAVUS_REPLICA_ID,

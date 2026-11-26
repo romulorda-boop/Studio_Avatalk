@@ -93,7 +93,6 @@ data class AppSettings(
   val aiProvider: AiProvider = AiProvider.GEMINI_FIREBASE,
   val geminiModelId: String = DEFAULT_GEMINI_MODEL,
   val openRouterApiKey: String = "",
-  val tavusApiKeyConfigured: Boolean = false,
   val tavusBackendUrl: String = "",
   val tavusReplicaId: String = DEFAULT_TAVUS_REPLICA_ID,
   val tavusPipelineMode: TavusPipelineMode = TavusPipelineMode.CUSTOM_LLM_FULL,
