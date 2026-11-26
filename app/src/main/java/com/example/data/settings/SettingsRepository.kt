@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import com.example.core.security.KeystoreCrypto
+import com.example.data.gemini.GeminiAiClient
+import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
 import com.example.domain.model.AvatarEngineMode
@@ -24,6 +26,8 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 class SettingsRepository(private val context: Context) {
   private object Keys {
+    val AI_PROVIDER = stringPreferencesKey("ai_provider")
+    val GEMINI_MODEL_ID = stringPreferencesKey("gemini_model_id")
     val ENCRYPTED_API_KEY = stringPreferencesKey("encrypted_openrouter_key")
     val TAVUS_BACKEND_URL = stringPreferencesKey("tavus_backend_url")
     val TAVUS_REPLICA_ID = stringPreferencesKey("tavus_replica_id")
@@ -70,25 +74,31 @@ class SettingsRepository(private val context: Context) {
       TavusVideoFitMode.valueOf(prefs[Keys.VIDEO_FIT_MODE] ?: TavusVideoFitMode.CONTAIN.name)
     }.getOrDefault(TavusVideoFitMode.CONTAIN)
 
-    val avatarMode = runCatching {
-      AvatarEngineMode.valueOf(prefs[Keys.AVATAR_MODE] ?: AvatarEngineMode.AVATAR_2D_ANIME.name)
-    }.getOrDefault(AvatarEngineMode.AVATAR_2D_ANIME)
-
     val graphicQuality = runCatching {
       GraphicQualityMode.valueOf(prefs[Keys.GRAPHIC_QUALITY] ?: GraphicQualityMode.ECONOMIC.name)
     }.getOrDefault(GraphicQualityMode.ECONOMIC)
 
+    val aiProvider = runCatching {
+      AiProvider.valueOf(prefs[Keys.AI_PROVIDER] ?: AiProvider.GEMINI_FIREBASE.name)
+    }.getOrDefault(AiProvider.GEMINI_FIREBASE)
+
+    val geminiModelId = GeminiAiClient.normalizeModelId(
+      prefs[Keys.GEMINI_MODEL_ID] ?: AppSettings.DEFAULT_GEMINI_MODEL,
+    )
+
     val defaultPersonality = AssistantPersonality()
     AppSettings(
+      aiProvider = aiProvider,
+      geminiModelId = geminiModelId,
       openRouterApiKey = effectiveOpenRouterKey,
-      tavusApiKeyConfigured = getTavusApiKeyFromBuildConfig().isNotBlank(),
+      tavusApiKeyConfigured = false,
       tavusBackendUrl = prefs[Keys.TAVUS_BACKEND_URL].orEmpty(),
       tavusReplicaId = prefs[Keys.TAVUS_REPLICA_ID]?.takeIf { it.isNotBlank() }
         ?: AppSettings.DEFAULT_TAVUS_REPLICA_ID,
       tavusPipelineMode = pipelineMode,
       tavusVoiceId = prefs[Keys.TAVUS_VOICE_ID].orEmpty(),
       videoFitMode = fitMode,
-      avatarMode = avatarMode,
+      avatarMode = AvatarEngineMode.AVATAR_2D_ANIME,
       glbModelUrl = prefs[Keys.GLB_MODEL_URL].orEmpty(),
       graphicQuality = graphicQuality,
       autoReduceQuality = prefs[Keys.AUTO_REDUCE_QUALITY] ?: true,
@@ -115,6 +125,16 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setActiveConversationId(id: Long) {
     context.settingsDataStore.edit { it[Keys.ACTIVE_CONVERSATION_ID] = id }
+  }
+
+  suspend fun setAiProvider(provider: AiProvider) {
+    context.settingsDataStore.edit { it[Keys.AI_PROVIDER] = provider.name }
+  }
+
+  suspend fun setGeminiModelId(modelId: String) {
+    context.settingsDataStore.edit {
+      it[Keys.GEMINI_MODEL_ID] = GeminiAiClient.normalizeModelId(modelId)
+    }
   }
 
   suspend fun saveApiKey(rawKey: String) {

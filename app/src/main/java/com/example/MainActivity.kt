@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.core.firebase.configureAppCheck
 import com.example.ui.AuraViewModel
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.HistoryScreen
@@ -23,6 +24,7 @@ object AppRoutes {
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     enableEdgeToEdge()
     setContent {
       Aura3DTheme {

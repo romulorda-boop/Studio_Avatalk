@@ -32,9 +32,14 @@ enum class AvatarEmotion(val jsName: String) {
   SAD("sad"),
 }
 
+enum class AiProvider(val labelPt: String, val jsName: String) {
+  GEMINI_FIREBASE("Gemini (Firebase AI Logic — Sem API Key)", "gemini"),
+  OPENROUTER("OpenRouter (Catálogo multi-modelo)", "openrouter"),
+}
+
 enum class TavusPipelineMode(val labelPt: String, val apiValue: String) {
   CUSTOM_LLM_FULL("OpenRouter via Camada LLM Tavus", "full"),
-  EXTERNAL_OPENROUTER_ECHO("OpenRouter Externo + Tavus Echo", "echo"),
+  EXTERNAL_OPENROUTER_ECHO("IA Externa (Gemini / OpenRouter) + Tavus Echo", "echo"),
 }
 
 enum class TavusVideoFitMode(val labelPt: String, val jsName: String) {
@@ -85,6 +90,8 @@ data class AssistantPersonality(
 )
 
 data class AppSettings(
+  val aiProvider: AiProvider = AiProvider.GEMINI_FIREBASE,
+  val geminiModelId: String = DEFAULT_GEMINI_MODEL,
   val openRouterApiKey: String = "",
   val tavusApiKeyConfigured: Boolean = false,
   val tavusBackendUrl: String = "",
@@ -107,6 +114,7 @@ data class AppSettings(
 ) {
   companion object {
     const val DEFAULT_TAVUS_REPLICA_ID = "r4b03c679d42"
+    const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
   }
 }
 

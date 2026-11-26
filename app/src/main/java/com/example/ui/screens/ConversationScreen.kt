@@ -102,6 +102,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.MessageEntity
+import com.example.domain.model.AiProvider
 import com.example.domain.model.AssistantState
 import com.example.domain.model.AvatarEngineMode
 import com.example.domain.model.ContinuousStatus
@@ -174,11 +175,13 @@ fun ConversationScreen(
     }
   }
 
-  val keysMissing = if (settings.avatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC) {
-    (!settings.tavusApiKeyConfigured && settings.tavusBackendUrl.isBlank() && settings.glbModelUrl.isBlank()) ||
-      (settings.openRouterApiKey.isBlank() && settings.tavusBackendUrl.isBlank())
+  val keysMissing = settings.aiProvider == AiProvider.OPENROUTER && settings.openRouterApiKey.isBlank()
+  val activeModelLabel = if (settings.aiProvider == AiProvider.GEMINI_FIREBASE) {
+    "Gemini • ${settings.geminiModelId}"
+  } else if (settings.chatModelId.isNotBlank()) {
+    "OpenRouter • ${settings.chatModelId}"
   } else {
-    settings.openRouterApiKey.isBlank() && settings.tavusBackendUrl.isBlank()
+    ""
   }
 
   Surface(
@@ -251,7 +254,7 @@ fun ConversationScreen(
             partialTranscript = partialTranscript,
             errorMessage = errorMessage,
             keysMissing = keysMissing,
-            activeModelId = settings.chatModelId,
+            activeModelId = activeModelLabel,
             textInput = textInput,
             onTextInputChange = { textInput = it },
             onSendText = {
@@ -346,7 +349,7 @@ fun ConversationScreen(
             partialTranscript = partialTranscript,
             errorMessage = errorMessage,
             keysMissing = keysMissing,
-            activeModelId = settings.chatModelId,
+            activeModelId = activeModelLabel,
             textInput = textInput,
             onTextInputChange = { textInput = it },
             onSendText = {
@@ -457,124 +460,6 @@ private fun AvatarStagePane(
       onStateAcknowledged = viewModel::onAvatarStateAcknowledged,
       modifier = Modifier.fillMaxSize(),
     )
-
-    // No modo 3D Realista, exibe o guia visual + cartão Tavus / GLB quando nenhuma sessão 3D ativa está rodando
-    if (avatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC &&
-      tavusSessionStatus != TavusSessionStatus.ACTIVE &&
-      !glbLoaded
-    ) {
-      val isBusy = tavusSessionStatus == TavusSessionStatus.VALIDATING_REPLICA ||
-        tavusSessionStatus == TavusSessionStatus.CREATING_SESSION ||
-        tavusSessionStatus == TavusSessionStatus.CONNECTING_WEBRTC ||
-        tavusSessionStatus == TavusSessionStatus.ENDING
-
-      Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        tonalElevation = 6.dp,
-        modifier = Modifier
-          .align(Alignment.Center)
-          .padding(horizontal = 20.dp, vertical = 52.dp)
-          .widthIn(max = 370.dp),
-      ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Image(
-              painter = painterResource(id = R.drawable.img_clara_3d),
-              contentDescription = "Guia visual 3D de $personaName",
-              contentScale = ContentScale.Crop,
-              modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), CircleShape),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "Modo 3D Realista • $replicaId",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text = validatedReplica?.let {
-                  "Réplica verificada: ${it.replicaName} (${it.status})."
-                } ?: if (glbModelUrl.isNotBlank()) {
-                  glbStatusMessage.ifBlank { "Preparado para GLB ou Tavus CVI." }
-                } else {
-                  "Inicie Tavus CVI (minutos gratuitos limitados) ou informe uma URL .glb rigada nas Configurações."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-              )
-            }
-          }
-
-          if (!tavusValidationMessage.isNullOrBlank()) {
-            Text(
-              text = tavusValidationMessage,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (tavusValidationSuccess == true) AuraEmerald else AuraRose,
-              textAlign = TextAlign.Center,
-            )
-          }
-
-          if (isBusy) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-              Text(
-                text = tavusSessionStatus.labelPt,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-              )
-            }
-          } else {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              OutlinedButton(
-                onClick = onValidateReplica,
-                enabled = !isTestingTavus,
-                modifier = Modifier
-                  .weight(1f)
-                  .minimumInteractiveComponentSize()
-                  .testTag("validate_replica_button"),
-              ) {
-                if (isTestingTavus) {
-                  CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                } else {
-                  Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-                Spacer(Modifier.width(4.dp))
-                Text("Verificar", maxLines = 1)
-              }
-
-              Button(
-                onClick = onStartTavusSession,
-                modifier = Modifier
-                  .weight(1.3f)
-                  .minimumInteractiveComponentSize()
-                  .testTag("start_tavus_session_button"),
-              ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Iniciar Sessão", maxLines = 1)
-              }
-            }
-          }
-        }
-      }
-    }
 
     // Subtle bottom gradient blend into chat sheet
     Box(
@@ -749,25 +634,15 @@ private fun AvatarStagePane(
       )
     }
 
-    // Bottom-left Avatar mode switcher + telemetry pill
+    // Bottom-left Avatar telemetry pill
     Surface(
-      onClick = onToggleAvatarMode,
       shape = RoundedCornerShape(14.dp),
       color = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
       modifier = Modifier
         .align(Alignment.BottomStart)
         .padding(start = 12.dp, bottom = 10.dp)
-        .testTag("toggle_avatar_mode_pill"),
+        .testTag("avatar_status_pill"),
     ) {
-      val modeBadge = if (avatarMode == AvatarEngineMode.AVATAR_2D_ANIME) {
-        "2D Anime"
-      } else if (tavusSessionStatus == TavusSessionStatus.ACTIVE) {
-        "3D Tavus"
-      } else if (glbLoaded) {
-        "3D GLB"
-      } else {
-        "3D Realista"
-      }
       val fpsSuffix = if (avatarFps > 0) " • ${avatarFps}fps" else ""
       Row(
         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -775,13 +650,13 @@ private fun AvatarStagePane(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Icon(
-          imageVector = if (avatarMode == AvatarEngineMode.AVATAR_2D_ANIME) Icons.Filled.Face else Icons.Filled.Videocam,
-          contentDescription = "Alternar entre Avatar 2D e 3D",
+          imageVector = Icons.Filled.Face,
+          contentDescription = "Avatar padrão ativo",
           tint = MaterialTheme.colorScheme.primary,
           modifier = Modifier.size(15.dp),
         )
         Text(
-          text = "$modeBadge • ${graphicQuality.labelPt}$fpsSuffix",
+          text = "Avatar Aura • ${graphicQuality.labelPt}$fpsSuffix",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurface,
         )
@@ -898,11 +773,7 @@ private fun ChatAndVoicePane(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = if (avatarMode == AvatarEngineMode.AVATAR_2D_ANIME) {
-                "Configure sua OPENROUTER_API_KEY (ou URL do Backend) para conversar com a IA."
-              } else {
-                "Configure TAVUS_API_KEY e OPENROUTER_API_KEY nos Segredos (ou informe seu Backend Seguro)."
-              },
+              text = "Configure sua OPENROUTER_API_KEY (ou selecione Gemini gratuito) em Configurações para conversar com a IA.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
               modifier = Modifier.weight(1f),
@@ -1289,20 +1160,13 @@ private fun EmptyConversationHint(
         )
       }
       Text(
-        text = when {
-          tavusActive ->
-            "Sessão Tavus WebRTC ativa. Fale pelo microfone ou envie mensagens abaixo com OpenRouter."
-          avatarMode == AvatarEngineMode.AVATAR_2D_ANIME ->
-            "Modo 2D Anime ativo com sincronização labial em tempo real e baixo consumo de memória. Fale ou digite abaixo."
-          else ->
-            "Toque em 'Iniciar Sessão' para validar a réplica r4b03c679d42 na Tavus, ou alterne para 2D Anime a qualquer momento."
-        },
+        text = "Avatar padrão ativo com animação facial, piscadas, expressões e sincronização labial em tempo real. Fale pelo microfone ou digite abaixo.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       if (activeModelId.isNotBlank()) {
         Text(
-          text = "Cérebro OpenRouter ativo: $activeModelId",
+          text = "Cérebro de IA ativo: $activeModelId",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.primary,
         )

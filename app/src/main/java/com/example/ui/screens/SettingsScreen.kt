@@ -32,10 +32,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -82,13 +79,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.domain.model.AppSettings
+import com.example.data.gemini.GeminiAiClient
+import com.example.domain.model.AiProvider
 import com.example.domain.model.AssistantPersonality
-import com.example.domain.model.AvatarEngineMode
 import com.example.domain.model.GraphicQualityMode
 import com.example.domain.model.OpenRouterModelInfo
-import com.example.domain.model.TavusPipelineMode
-import com.example.domain.model.TavusVideoFitMode
 import com.example.ui.AuraViewModel
 import com.example.ui.theme.AuraAmber
 import com.example.ui.theme.AuraEmerald
@@ -106,18 +101,13 @@ fun SettingsScreen(
   val isLoadingModels by viewModel.isLoadingModels.collectAsStateWithLifecycle()
   val connectionTestResult by viewModel.connectionTestResult.collectAsStateWithLifecycle()
   val isTestingConnection by viewModel.isTestingConnection.collectAsStateWithLifecycle()
-  val tavusConnectionResult by viewModel.tavusConnectionResult.collectAsStateWithLifecycle()
-  val isTestingTavus by viewModel.isTestingTavus.collectAsStateWithLifecycle()
+  val geminiTestResult by viewModel.geminiTestResult.collectAsStateWithLifecycle()
+  val isTestingGemini by viewModel.isTestingGemini.collectAsStateWithLifecycle()
   val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
   val ttsEngineStatus by viewModel.ttsEngineStatus.collectAsStateWithLifecycle()
 
   var apiKeyInput by remember(settings.openRouterApiKey) { mutableStateOf(settings.openRouterApiKey) }
   var showApiKey by rememberSaveable { mutableStateOf(false) }
-
-  var backendUrlInput by remember(settings.tavusBackendUrl) { mutableStateOf(settings.tavusBackendUrl) }
-  var replicaIdInput by remember(settings.tavusReplicaId) { mutableStateOf(settings.tavusReplicaId) }
-  var tavusVoiceInput by remember(settings.tavusVoiceId) { mutableStateOf(settings.tavusVoiceId) }
-  var glbUrlInput by remember(settings.glbModelUrl) { mutableStateOf(settings.glbModelUrl) }
 
   var modelSearch by rememberSaveable { mutableStateOf("") }
   var showPaidChatModels by rememberSaveable { mutableStateOf(false) }
@@ -177,96 +167,49 @@ fun SettingsScreen(
         .padding(horizontal = 16.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // 0. Seleção de Avatar (2D Anime vs 3D Realista) + Otimização Android
+      // 0. Avatar Padrão do Aura (Ativo Automaticamente)
       SettingsSectionCard(
-        title = "Estilo do Avatar (2D / 3D)",
+        title = "Avatar Padrão do Aura",
         icon = Icons.Filled.Face,
       ) {
-        Text(
-          text = "Alterne entre o modo 2D anime e 3D realista mantendo seu histórico, personalidade e memória intactos. Apenas o avatar selecionado é carregado.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          AvatarEngineMode.entries.forEach { mode ->
-            val selected = settings.avatarMode == mode
-            val previewRes = if (mode == AvatarEngineMode.AVATAR_2D_ANIME) {
-              R.drawable.img_clara_2d
-            } else {
-              R.drawable.img_clara_3d
-            }
-            Surface(
-              onClick = { viewModel.setAvatarMode(mode) },
-              shape = RoundedCornerShape(14.dp),
-              color = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
-              } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-              },
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("default_avatar_card"),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Image(
+              painter = painterResource(id = R.drawable.img_clara_2d),
+              contentDescription = "Avatar padrão ${settings.personality.name}",
+              contentScale = ContentScale.Crop,
               modifier = Modifier
-                .fillMaxWidth()
-                .testTag("avatar_mode_${mode.jsName}"),
-            ) {
-              Row(
-                modifier = Modifier.padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Image(
-                  painter = painterResource(id = previewRes),
-                  contentDescription = mode.labelPt,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .border(
-                      width = if (selected) 2.dp else 1.dp,
-                      color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                      shape = CircleShape,
-                    ),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(mode.labelPt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                  Text(
-                    text = if (mode == AvatarEngineMode.AVATAR_2D_ANIME) {
-                      "Personagem 2D articulada (cabelos ruivos ondulados, olhos violetas, sardas) com visemas em tempo real e baixo consumo de RAM."
-                    } else {
-                      "Tavus CVI fotorrealista (réplica ${settings.tavusReplicaId}) ou modelo humano rigado .glb/.gltf sob demanda."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                RadioButton(
-                  selected = selected,
-                  onClick = { viewModel.setAvatarMode(mode) },
-                )
-              }
+                .size(54.dp)
+                .clip(CircleShape)
+                .border(
+                  width = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                  shape = CircleShape,
+                ),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Avatar Padrão Ativo (${settings.personality.name})",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "Carregado automaticamente com animação local, piscadas, movimentos oculares, expressões faciais e sincronização labial em tempo real.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
           }
-        }
-
-        OutlinedTextField(
-          value = glbUrlInput,
-          onValueChange = { glbUrlInput = it },
-          label = { Text("URL de modelo 3D GLB/glTF (opcional)") },
-          placeholder = { Text("https://.../clara_rigged.glb") },
-          supportingText = {
-            Text("Usado no modo 3D Realista quando não houver sessão Tavus ativa. Modelos Live2D (.model3.json) externos podem ser plugados no motor 2D.")
-          },
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("glb_model_url_input"),
-        )
-        OutlinedButton(
-          onClick = { viewModel.setGlbModelUrl(glbUrlInput) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize(),
-        ) {
-          Text("Aplicar Modelo GLB")
         }
       }
 
@@ -315,162 +258,47 @@ fun SettingsScreen(
         }
       }
 
-      // 1. Tavus Avatar & Secure Backend Proxy
+      // 2. Cérebro Principal de IA (Gemini Firebase AI Logic vs OpenRouter)
       SettingsSectionCard(
-        title = "Tavus CVI — Avatar Fotorrealista",
-        icon = Icons.Filled.Videocam,
+        title = "Cérebro Principal de IA",
+        icon = Icons.Filled.Psychology,
       ) {
-        Surface(
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text(
-              text = when {
-                settings.tavusBackendUrl.isNotBlank() ->
-                  "Backend Proxy Seguro ativo. As chaves Tavus e OpenRouter permanecem exclusivamente no servidor."
-                settings.tavusApiKeyConfigured ->
-                  "TAVUS_API_KEY configurada nos Segredos (BuildConfig). Nunca exposta em HTML ou JavaScript."
-                else ->
-                  "Configure TAVUS_API_KEY no painel de Segredos do AI Studio ou informe um Backend Proxy seguro abaixo."
-              },
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
-
-        OutlinedTextField(
-          value = replicaIdInput,
-          onValueChange = { replicaIdInput = it },
-          label = { Text("Identificador da Réplica / Face (Tavus)") },
-          placeholder = { Text(AppSettings.DEFAULT_TAVUS_REPLICA_ID) },
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tavus_replica_input"),
+        Text(
+          text = "Escolha entre o Gemini integrado (sem necessidade de API Key) ou OpenRouter.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Button(
-            onClick = { viewModel.setTavusReplicaId(replicaIdInput) },
-            modifier = Modifier
-              .weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("save_tavus_replica_button"),
-          ) {
-            Text("Aplicar ID")
-          }
-          OutlinedButton(
-            onClick = {
-              viewModel.setTavusReplicaId(replicaIdInput)
-              viewModel.validateTavusReplica()
-            },
-            enabled = !isTestingTavus,
-            modifier = Modifier
-              .weight(1.2f)
-              .minimumInteractiveComponentSize()
-              .testTag("validate_tavus_button"),
-          ) {
-            if (isTestingTavus) {
-              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-              Spacer(Modifier.width(6.dp))
-            } else {
-              Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(4.dp))
-            }
-            Text("Verificar Réplica")
-          }
-        }
-
-        tavusConnectionResult?.let { res ->
-          Surface(
-            color = if (res.success) AuraEmerald.copy(alpha = 0.14f) else AuraRose.copy(alpha = 0.14f),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.padding(10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = if (res.success) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                contentDescription = null,
-                tint = if (res.success) AuraEmerald else AuraRose,
-                modifier = Modifier.size(20.dp),
-              )
-              Column {
-                Text(res.message, style = MaterialTheme.typography.bodySmall)
-                res.remainingCredits?.let {
-                  Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-              }
-            }
-          }
-        }
-
-        OutlinedTextField(
-          value = backendUrlInput,
-          onValueChange = { backendUrlInput = it },
-          label = { Text("URL do Backend Proxy Seguro (opcional)") },
-          placeholder = { Text("https://seu-servidor.com") },
-          supportingText = { Text("Usa /api/tavus/conversations/start e /end sem chaves no dispositivo.") },
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tavus_backend_url_input"),
-        )
-        OutlinedButton(
-          onClick = { viewModel.setTavusBackendUrl(backendUrlInput) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize(),
-        ) {
-          Text("Salvar URL do Backend")
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-
-        Text("Integração OpenRouter + Tavus", style = MaterialTheme.typography.labelLarge)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          TavusPipelineMode.entries.forEach { mode ->
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          AiProvider.entries.forEach { provider ->
+            val selected = settings.aiProvider == provider
             Surface(
-              onClick = { viewModel.setTavusPipelineMode(mode) },
+              onClick = { viewModel.setAiProvider(provider) },
               shape = RoundedCornerShape(12.dp),
-              color = if (settings.tavusPipelineMode == mode) {
+              color = if (selected) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
               } else {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
               },
               modifier = Modifier
                 .fillMaxWidth()
-                .testTag("pipeline_mode_${mode.apiValue}"),
+                .testTag("ai_provider_${provider.jsName}"),
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 RadioButton(
-                  selected = settings.tavusPipelineMode == mode,
-                  onClick = { viewModel.setTavusPipelineMode(mode) },
+                  selected = selected,
+                  onClick = { viewModel.setAiProvider(provider) },
                 )
-                Column {
-                  Text(mode.labelPt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(provider.labelPt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                   Text(
-                    text = if (mode == TavusPipelineMode.CUSTOM_LLM_FULL) {
-                      "Conecta OpenRouter diretamente ao PAL da Tavus (WebRTC full-duplex)."
+                    text = if (provider == AiProvider.GEMINI_FIREBASE) {
+                      "Usa Firebase AI Logic + App Check com streaming em tempo real e resposta rápida em pt-BR."
                     } else {
-                      "Transcreve/envia à OpenRouter em Kotlin e reproduz via Tavus conversation.echo."
+                      "Usa sua chave OpenRouter para acessar modelos gratuitos ou pagos."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -481,46 +309,107 @@ fun SettingsScreen(
           }
         }
 
-        Text("Enquadramento do vídeo Tavus", style = MaterialTheme.typography.labelLarge)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          TavusVideoFitMode.entries.forEach { fit ->
-            FilterChip(
-              selected = settings.videoFitMode == fit,
-              onClick = { viewModel.setVideoFitMode(fit) },
-              label = { Text(fit.labelPt, maxLines = 1) },
-              modifier = Modifier
-                .weight(1f)
-                .testTag("video_fit_${fit.jsName}"),
-            )
+        if (settings.aiProvider == AiProvider.GEMINI_FIREBASE) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+          Text("Modelo Gemini", style = MaterialTheme.typography.labelLarge)
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            GeminiAiClient.SUPPORTED_MODELS.forEach { option ->
+              val selected = settings.geminiModelId == option.id
+              Surface(
+                onClick = { viewModel.setGeminiModel(option.id) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) {
+                  MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                  MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("gemini_model_${option.id}"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  RadioButton(
+                    selected = selected,
+                    onClick = { viewModel.setGeminiModel(option.id) },
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(option.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                      text = option.description,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (option.isFreeTierFriendly) AuraEmerald.copy(alpha = 0.16f) else AuraAmber.copy(alpha = 0.16f),
+                  ) {
+                    Text(
+                      text = if (option.isFreeTierFriendly) "Grátis" else "Blaze",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (option.isFreeTierFriendly) AuraEmerald else AuraAmber,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+              }
+            }
           }
-        }
 
-        OutlinedTextField(
-          value = tavusVoiceInput,
-          onValueChange = { tavusVoiceInput = it },
-          label = { Text("Voice ID Tavus (opcional)") },
-          placeholder = { Text("Padrão da réplica / tavus-auto pt-BR") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        TextButton(
-          onClick = { viewModel.setTavusVoiceId(tavusVoiceInput) },
-          modifier = Modifier.align(Alignment.End),
-        ) {
-          Text("Aplicar Voice ID")
+          OutlinedButton(
+            onClick = viewModel::testGeminiConnection,
+            enabled = !isTestingGemini,
+            modifier = Modifier
+              .fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("test_gemini_button"),
+          ) {
+            if (isTestingGemini) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+              Spacer(Modifier.width(6.dp))
+            }
+            Text("Testar Conexão Gemini")
+          }
+
+          geminiTestResult?.let { res ->
+            Surface(
+              color = if (res.success) AuraEmerald.copy(alpha = 0.14f) else AuraRose.copy(alpha = 0.14f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = if (res.success) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                  contentDescription = null,
+                  tint = if (res.success) AuraEmerald else AuraRose,
+                  modifier = Modifier.size(20.dp),
+                )
+                Column {
+                  Text(res.message, style = MaterialTheme.typography.bodySmall)
+                  res.remainingCredits?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                }
+              }
+            }
+          }
         }
       }
 
-      // 2. OpenRouter API Key & Connection Test
+      // 3. OpenRouter API Key & Connection Test
       SettingsSectionCard(
-        title = "OpenRouter — Cérebro Principal de IA",
+        title = "OpenRouter — Chaves e Modelos Extras",
         icon = Icons.Filled.Key,
       ) {
         Text(
-          text = "O OpenRouter é sempre o cérebro principal (nunca substituído pelo LLM padrão da Tavus). Priorizamos modelos gratuitos.",
+          text = "Opcional quando Gemini estiver selecionado. Necessário apenas se você escolher OpenRouter.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -707,7 +596,7 @@ fun SettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
 
         ModelAccordionHeader(
-          label = "Transcrição de Voz (Modo Externo / Echo)",
+          label = "Transcrição de Voz",
           selectedTitle = if (settings.sttModelId == "native-pt-br") "Reconhecimento Nativo Android (pt-BR)" else settings.sttModelId,
           isFreeBadge = settings.sttModelId == "native-pt-br" || (selectedSttInfo?.isFree == true),
           expanded = expandSttSelector,
@@ -736,7 +625,7 @@ fun SettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
 
         ModelAccordionHeader(
-          label = "Voz Reserva (Pré-sessão offline)",
+          label = "Voz (Síntese de Fala)",
           selectedTitle = if (settings.ttsModelId == "native-tts-pt-br") "Speech Synthesis Nativo (pt-BR)" else settings.ttsModelId,
           isFreeBadge = settings.ttsModelId == "native-tts-pt-br" || (selectedTtsInfo?.isFree == true),
           expanded = expandTtsSelector,
@@ -747,7 +636,7 @@ fun SettingsScreen(
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             NativeOptionRadioRow(
               title = "Speech Synthesis Nativo (pt-BR)",
-              subtitle = "Usado apenas ao reproduzir mensagens sem sessão Tavus ativa",
+              subtitle = "Síntese de fala em português com sincronização labial no avatar",
               selected = settings.ttsModelId == "native-tts-pt-br",
               onSelect = { viewModel.setTtsModel("native-tts-pt-br") },
             )
@@ -771,7 +660,7 @@ fun SettingsScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = settings.ttsVoiceName.ifBlank { "Voz padrão pt-BR (pré-sessão)" },
+            text = settings.ttsVoiceName.ifBlank { "Voz padrão pt-BR" },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -913,7 +802,7 @@ fun SettingsScreen(
           Column(modifier = Modifier.weight(1f)) {
             Text("Memória contextual", style = MaterialTheme.typography.titleMedium)
             Text(
-              text = "Lembra preferências e fatos localmente para contextualizar OpenRouter e Tavus.",
+              text = "Lembra preferências e fatos localmente para contextualizar suas conversas.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

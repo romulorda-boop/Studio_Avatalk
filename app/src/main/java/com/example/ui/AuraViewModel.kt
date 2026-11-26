@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.gemini.GeminiAiClient
 import com.example.data.local.AuraDatabase
 import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationRepository
@@ -13,6 +14,7 @@ import com.example.data.openrouter.ChatStreamEvent
 import com.example.data.openrouter.OpenRouterClient
 import com.example.data.settings.SettingsRepository
 import com.example.data.tavus.TavusClient
+import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AssistantPersonality
 import com.example.domain.model.AssistantState
@@ -78,6 +80,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   )
   private val settingsRepo = SettingsRepository(application)
   private val openRouter = OpenRouterClient()
+  private val geminiClient = GeminiAiClient()
   private val tavusClient = TavusClient()
 
   val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
@@ -121,6 +124,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _isTestingConnection = MutableStateFlow(false)
   val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
+
+  private val _geminiTestResult = MutableStateFlow<ConnectionTestResult?>(null)
+  val geminiTestResult: StateFlow<ConnectionTestResult?> = _geminiTestResult.asStateFlow()
+
+  private val _isTestingGemini = MutableStateFlow(false)
+  val isTestingGemini: StateFlow<Boolean> = _isTestingGemini.asStateFlow()
 
   private val _tavusConnectionResult = MutableStateFlow<ConnectionTestResult?>(null)
   val tavusConnectionResult: StateFlow<ConnectionTestResult?> = _tavusConnectionResult.asStateFlow()
@@ -229,21 +238,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     _avatarCommands.tryEmit(AvatarJsCommand.SetVolume(cur.volume))
     _avatarCommands.tryEmit(AvatarJsCommand.SetVideoFit(cur.videoFitMode))
     _avatarCommands.tryEmit(AvatarJsCommand.SetQuality(cur.graphicQuality))
-    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(cur.avatarMode))
+    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(AvatarEngineMode.AVATAR_2D_ANIME))
     _avatarCommands.tryEmit(AvatarJsCommand.SetMicMuted(_webrtcMicMuted.value))
     _avatarCommands.tryEmit(AvatarJsCommand.SetState(_assistantState.value))
-    if (cur.avatarMode == AvatarEngineMode.AVATAR_3D_REALISTIC && cur.glbModelUrl.isNotBlank()) {
-      _avatarCommands.tryEmit(AvatarJsCommand.LoadGlbModel(cur.glbModelUrl))
-    }
-    _activeTavusSession.value?.let { session ->
-      _avatarCommands.tryEmit(
-        AvatarJsCommand.JoinTavusRoom(
-          conversationUrl = session.conversationUrl,
-          conversationId = session.conversationId,
-          pipelineMode = session.pipelineMode.apiValue,
-        )
-      )
-    }
   }
 
   fun onSessionJoined(conversationId: String) {
@@ -362,109 +359,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // --- Tavus Replica Validation & Session Lifecycle (Explicit User Consent Only) ---
+  // --- Tavus Session Requirement Disabled (Local Default Avatar Active) ---
 
   fun validateTavusReplica() {
-    viewModelScope.launch {
-      _isTestingTavus.value = true
-      val s = settings.value
-      val tavusKey = settingsRepo.getTavusApiKeyFromBuildConfig()
-      val res = tavusClient.testConnection(
-        tavusApiKey = tavusKey,
-        replicaId = s.tavusReplicaId,
-        backendBaseUrl = s.tavusBackendUrl,
-      )
-      _tavusConnectionResult.value = res
-      if (res.success) {
-        tavusClient.validateReplica(tavusKey, s.tavusReplicaId, s.tavusBackendUrl)
-          .onSuccess { _validatedReplica.value = it }
-      } else {
-        _validatedReplica.value = null
-      }
-      _isTestingTavus.value = false
-    }
+    _isTestingTavus.value = false
+    _tavusConnectionResult.value = null
   }
 
   fun startTavusSession() {
-    if (_activeTavusSession.value != null ||
-      _tavusSessionStatus.value == TavusSessionStatus.VALIDATING_REPLICA ||
-      _tavusSessionStatus.value == TavusSessionStatus.CREATING_SESSION ||
-      _tavusSessionStatus.value == TavusSessionStatus.CONNECTING_WEBRTC
-    ) {
-      return
-    }
-
-    viewModelScope.launch {
-      _errorMessage.value = null
-      _tavusSessionStatus.value = TavusSessionStatus.VALIDATING_REPLICA
-
-      val s = settings.value
-      val tavusKey = settingsRepo.getTavusApiKeyFromBuildConfig()
-      val replicaValidation = tavusClient.validateReplica(
-        tavusApiKey = tavusKey,
-        replicaId = s.tavusReplicaId,
-        backendBaseUrl = s.tavusBackendUrl,
-      )
-
-      val replicaInfo = replicaValidation.getOrElse { err ->
-        _validatedReplica.value = null
-        _tavusSessionStatus.value = TavusSessionStatus.ERROR
-        reportError(
-          err.localizedMessage
-            ?: "Réplica Tavus '${s.tavusReplicaId}' indisponível. Nenhuma substituição automática foi feita."
-        )
-        return@launch
-      }
-
-      if (!replicaInfo.isReady) {
-        _validatedReplica.value = replicaInfo
-        _tavusSessionStatus.value = TavusSessionStatus.ERROR
-        reportError(
-          "Réplica '${replicaInfo.replicaId}' (${replicaInfo.replicaName}) está com status '${replicaInfo.status}' e não pode iniciar conversa."
-        )
-        return@launch
-      }
-      _validatedReplica.value = replicaInfo
-
-      val chatModel = resolveChatModelId(s)
-      if (s.tavusBackendUrl.isBlank() && s.openRouterApiKey.isBlank()) {
-        _tavusSessionStatus.value = TavusSessionStatus.ERROR
-        reportError("Configure sua OPENROUTER_API_KEY antes de iniciar a sessão Tavus.")
-        return@launch
-      }
-
-      _tavusSessionStatus.value = TavusSessionStatus.CREATING_SESSION
-      val memoryFacts = if (s.memoryEnabled) repository.getRecentMemoryFacts(15) else emptyList()
-      val systemPrompt = buildSystemPrompt(s.personality, memoryFacts)
-
-      val startRes = tavusClient.startConversation(
-        tavusApiKey = tavusKey,
-        openRouterApiKey = s.openRouterApiKey,
-        chatModelId = chatModel,
-        replicaId = s.tavusReplicaId,
-        personaName = s.personality.name,
-        systemPrompt = systemPrompt,
-        preferredMode = s.tavusPipelineMode,
-        voiceId = s.tavusVoiceId,
-        customGreeting = "Olá! Eu sou ${s.personality.name}. Como posso ajudar você hoje?",
-        backendBaseUrl = s.tavusBackendUrl,
-      )
-
-      startRes.onSuccess { session ->
-        _activeTavusSession.value = session
-        _tavusSessionStatus.value = TavusSessionStatus.CONNECTING_WEBRTC
-        _avatarCommands.tryEmit(
-          AvatarJsCommand.JoinTavusRoom(
-            conversationUrl = session.conversationUrl,
-            conversationId = session.conversationId,
-            pipelineMode = session.pipelineMode.apiValue,
-          )
-        )
-      }.onFailure { err ->
-        _tavusSessionStatus.value = TavusSessionStatus.ERROR
-        reportError(err.localizedMessage ?: "Falha ao criar sessão CVI na Tavus.")
-      }
-    }
+    _tavusSessionStatus.value = TavusSessionStatus.IDLE
   }
 
   fun endTavusSession() {
@@ -534,7 +437,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // --- Chat & OpenRouter + Tavus Messaging ---
+  fun testGeminiConnection() {
+    viewModelScope.launch {
+      _isTestingGemini.value = true
+      val res = geminiClient.testConnection(settings.value.geminiModelId)
+      _geminiTestResult.value = res
+      _isTestingGemini.value = false
+    }
+  }
+
+  // --- Chat & Gemini / OpenRouter + Tavus Messaging ---
 
   fun sendUserMessage(rawText: String) {
     val text = rawText.trim()
@@ -559,7 +471,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
 
-    // External OpenRouter Flow (with Tavus Echo audiovisual playback if session is active, or text chat)
+    // External Gemini (Firebase AI Logic) or OpenRouter Flow (drives 2D Anime / GLB TTS or Tavus Echo)
     activeGenerationJob = viewModelScope.launch {
       val convId = ensureActiveConversation()
       val currentSettings = settings.value
@@ -567,15 +479,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
       saveUserMessageToDb(convId, text)
       setAssistantState(AssistantState.THINKING)
 
+      val useGemini = currentSettings.aiProvider == AiProvider.GEMINI_FIREBASE
       val modelId = resolveChatModelId(currentSettings)
-      if (currentSettings.openRouterApiKey.isBlank()) {
-        val msg = "Configure sua API Key da OpenRouter em Configurações para conversar com a IA."
+
+      if (!useGemini && currentSettings.openRouterApiKey.isBlank()) {
+        val msg = "Configure sua API Key da OpenRouter ou selecione Gemini (sem API Key) em Configurações."
         reportError(msg)
         repository.addMessage(convId, role = "assistant", content = msg, emotion = "sad")
         return@launch
       }
       if (modelId.isBlank()) {
-        val msg = "Nenhum modelo gratuito disponível no catálogo ainda. Atualize os modelos em Configurações."
+        val msg = "Nenhum modelo disponível no catálogo ainda. Atualize os modelos em Configurações."
         reportError(msg)
         return@launch
       }
@@ -586,10 +500,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         emptyList()
       }
       val systemPrompt = buildSystemPrompt(currentSettings.personality, memoryFacts)
-      val historyPayload = repository.getMessagesSnapshot(convId)
-        .takeLast(16)
-        .map { ChatMessagePayload(role = it.role, content = it.content) }
-      val fullPayload = listOf(ChatMessagePayload("system", systemPrompt)) + historyPayload
+      val allSnapshot = repository.getMessagesSnapshot(convId)
 
       val assistantMsgId = repository.addMessage(
         conversationId = convId,
@@ -605,11 +516,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
       val ttsJobs = mutableListOf<Job>()
       val ttsModelInfo = _catalogModels.value.firstOrNull { it.id == currentSettings.ttsModelId }
 
-      openRouter.streamChatCompletion(
-        apiKey = currentSettings.openRouterApiKey,
-        modelId = modelId,
-        messages = fullPayload,
-      ).collect { event ->
+      val streamFlow = if (useGemini) {
+        val priorHistory = allSnapshot
+          .dropLast(1)
+          .takeLast(16)
+          .map { ChatMessagePayload(role = it.role, content = it.content) }
+        geminiClient.streamChatCompletion(
+          modelId = modelId,
+          systemPrompt = systemPrompt,
+          priorHistory = priorHistory,
+          userPrompt = text,
+        )
+      } else {
+        val historyPayload = allSnapshot
+          .takeLast(16)
+          .map { ChatMessagePayload(role = it.role, content = it.content) }
+        val fullPayload = listOf(ChatMessagePayload("system", systemPrompt)) + historyPayload
+        openRouter.streamChatCompletion(
+          apiKey = currentSettings.openRouterApiKey,
+          modelId = modelId,
+          messages = fullPayload,
+        )
+      }
+
+      streamFlow.collect { event ->
         when (event) {
           is ChatStreamEvent.DeltaText -> {
             streamedText.append(event.text)
@@ -951,6 +881,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
       _activeConversationId.value = newId
       settingsRepo.setActiveConversationId(newId)
       _connectionTestResult.value = null
+      _geminiTestResult.value = null
       _tavusConnectionResult.value = null
       _validatedReplica.value = null
       refreshModelCatalog()
@@ -958,6 +889,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // --- Settings Updates ---
+
+  fun setAiProvider(provider: AiProvider) = viewModelScope.launch {
+    settingsRepo.setAiProvider(provider)
+    _geminiTestResult.value = null
+    _connectionTestResult.value = null
+  }
+
+  fun setGeminiModel(modelId: String) = viewModelScope.launch {
+    settingsRepo.setGeminiModelId(modelId)
+    _geminiTestResult.value = null
+  }
 
   fun saveApiKey(key: String) = viewModelScope.launch {
     settingsRepo.saveApiKey(key)
@@ -991,18 +933,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setAvatarMode(mode: AvatarEngineMode) {
-    if (mode == AvatarEngineMode.AVATAR_2D_ANIME && _activeTavusSession.value != null) {
+    if (_activeTavusSession.value != null) {
       endTavusSession()
     }
     _glbLoaded.value = false
     _glbStatusMessage.value = ""
-    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(mode))
-    val glbUrl = settings.value.glbModelUrl
-    if (mode == AvatarEngineMode.AVATAR_3D_REALISTIC && glbUrl.isNotBlank()) {
-      _avatarCommands.tryEmit(AvatarJsCommand.LoadGlbModel(glbUrl))
-    }
+    _avatarCommands.tryEmit(AvatarJsCommand.SetAvatarMode(AvatarEngineMode.AVATAR_2D_ANIME))
     viewModelScope.launch {
-      settingsRepo.setAvatarMode(mode)
+      settingsRepo.setAvatarMode(AvatarEngineMode.AVATAR_2D_ANIME)
     }
   }
 
@@ -1075,6 +1013,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   private fun resolveChatModelId(s: AppSettings): String {
+    if (s.aiProvider == AiProvider.GEMINI_FIREBASE) {
+      return GeminiAiClient.normalizeModelId(s.geminiModelId)
+    }
     if (s.chatModelId.isNotBlank()) return s.chatModelId
     return openRouter.pickBestDefaultFreeChatModel(_catalogModels.value)
   }
