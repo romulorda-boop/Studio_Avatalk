@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Aura 3D</string>
+    <string name="status_idle">Aguardando</string>
+    <string name="status_listening">Escutando</string>
+    <string name="status_thinking">Pensando</string>
+    <string name="status_speaking">Falando</string>
+    <string name="status_error">Erro</string>
+    <string name="input_placeholder">Converse com a assistente…</string>
+    <string name="cd_send_message">Enviar mensagem</string>
+    <string name="cd_mic_button">Falar pelo microfone</string>
+    <string name="cd_continuous_mode">Alternar conversação contínua</string>
+    <string name="cd_interrupt_speech">Interromper fala</string>
+    <string name="cd_settings">Abrir configurações</string>
+    <string name="cd_history">Abrir histórico de conversas</string>
+    <string name="cd_replay_message">Repetir resposta em voz alta</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_new_conversation">Nova conversa</string>
+    <string name="cd_delete_conversation">Excluir conversa</string>
+</resources>
